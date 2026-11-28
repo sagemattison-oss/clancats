@@ -198,6 +198,8 @@ public final class MenuNetworking {
                 o.addProperty("campDist", (int) dist);
                 o.addProperty("campUpgrades", camp.get().upgrades().size());
                 o.addProperty("campMax", CampUpgrade.values().length);
+                o.addProperty("campCats", camp.get().cats().size());
+                o.addProperty("campCatMax", CampManager.MAX_CATS);
             }
         }
         o.addProperty("hasCamp", hasCamp);
@@ -205,6 +207,7 @@ public final class MenuNetworking {
 
         boolean inCamp = false;
         String owner = "";
+        String heldBy = "";
         boolean canClaim = false;
         boolean canRelease = false;
         if (world.getRegistryKey() == World.OVERWORLD) {
@@ -216,12 +219,18 @@ public final class MenuNetworking {
                     owner = CatActions.clanName(claim.get().clan());
                     canRelease = CatActions.mayRelease(p, d, claim.get());
                 } else {
-                    canClaim = clan != null && CatActions.mayCommand(p, d);
+                    Optional<String> holder = CampManager.holderClan(world, site.center());
+                    if (holder.isPresent() && (clan == null || !holder.get().equals(clan.id))) {
+                        heldBy = CatActions.clanName(holder.get());
+                    } else {
+                        canClaim = clan != null && CatActions.mayCommand(p, d);
+                    }
                 }
             }
         }
         o.addProperty("inCamp", inCamp);
         o.addProperty("campOwner", owner);
+        o.addProperty("heldBy", heldBy);
         o.addProperty("canClaim", canClaim);
         o.addProperty("canRelease", canRelease);
         o.addProperty("mayCommand", CatActions.mayCommand(p, d));
@@ -382,6 +391,13 @@ public final class MenuNetworking {
                 p.sendMessage(Text.literal("You are in " + CatActions.clanName(claim.get().clan()) + " territory.")
                         .formatted(color), true);
             }
+            return;
+        }
+        Optional<String> holder = CampManager.holderClan(world, site.center());
+        if (holder.isPresent() && !holder.get().equals(d.clan())) {
+            Formatting hc = CatClan.byId(holder.get()).map(c -> c.color).orElse(Formatting.WHITE);
+            p.sendMessage(Text.literal("This camp is held by " + CatActions.clanName(holder.get())
+                    + ". Defeat its cats to take it.").formatted(hc), true);
             return;
         }
         if (!CatActions.mayCommand(p, d)) {

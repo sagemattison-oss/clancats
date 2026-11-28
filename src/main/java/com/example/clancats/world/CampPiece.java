@@ -1,5 +1,6 @@
 package com.example.clancats.world;
 
+import com.example.clancats.data.CatClan;
 import com.example.clancats.entity.ModEntities;
 import com.example.clancats.entity.WildCatEntity;
 import net.minecraft.block.Block;
@@ -131,9 +132,12 @@ public class CampPiece extends StructurePiece implements CampSite {
             }
         }
 
-        // A few wild cats live in an unclaimed camp.
-        for (int i = 0; i < 3; i++) {
-            double a = Math.toRadians(40 + i * 120);
+        // Wild cats loiter in an unclaimed camp. Some camps are aligned to a clan: their cats are that clan's
+        // guards and fight members of other clans (see WildCatEntity.becomeAligned).
+        CatClan holder = CampAlignment.clanFor(seed);
+        int count = holder != null ? 4 : 3;
+        for (int i = 0; i < count; i++) {
+            double a = Math.toRadians(40 + i * (360.0 / count));
             int lx = (int) Math.round(7 * Math.cos(a));
             int lz = (int) Math.round(7 * Math.sin(a));
             int wx = cx + CampLayout.worldDX(rot, lx, lz);
@@ -144,6 +148,7 @@ public class CampPiece extends StructurePiece implements CampSite {
             WildCatEntity cat = new WildCatEntity(ModEntities.WILD_CAT, world.toServerWorld());
             cat.refreshPositionAndAngles(wx + 0.5, fy, wz + 0.5, random.nextFloat() * 360.0f, 0.0f);
             cat.initialize(world, world.getLocalDifficulty(at), SpawnReason.STRUCTURE, null);
+            if (holder != null) cat.becomeAligned(holder.id, center());
             world.spawnEntityAndPassengers(cat);
         }
     }

@@ -1,6 +1,7 @@
 package com.example.clancats.entity;
 
 import com.example.clancats.CampClaims;
+import com.example.clancats.CampManager;
 import com.example.clancats.CampUpgrade;
 import com.example.clancats.CatAbilities;
 import com.example.clancats.CatEvents;
@@ -14,6 +15,7 @@ import com.example.clancats.world.CampLayout;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.block.entity.BlockEntity;
 import net.minecraft.component.DataComponentTypes;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityData;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LivingEntity;
@@ -23,6 +25,7 @@ import net.minecraft.entity.ai.goal.Goal;
 import net.minecraft.entity.ai.goal.LookAroundGoal;
 import net.minecraft.entity.ai.goal.LookAtEntityGoal;
 import net.minecraft.entity.ai.goal.MeleeAttackGoal;
+import net.minecraft.entity.ai.goal.RevengeGoal;
 import net.minecraft.entity.ai.goal.SwimGoal;
 import net.minecraft.entity.ai.goal.WanderAroundFarGoal;
 import net.minecraft.entity.attribute.EntityAttribute;
@@ -41,6 +44,7 @@ import net.minecraft.item.Items;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.entry.RegistryEntry;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.MutableText;
@@ -114,6 +118,16 @@ public class WildCatEntity extends CatEntity {
     private UUID followId = null;
     private int lostTicks = 0;
 
+    // Clan politics. Aligned = a guard of a pre-aligned wild camp (hostile to members of other clans).
+    // Raider = part of a clan raid on a player's camp. Neither is ever on a camp roster.
+    private boolean aligned = false;
+    private boolean raider = false;
+    /** The camp this cat lives in: its roster camp if recruited, the camp it guards if aligned. */
+    private BlockPos homeCenter = null;
+    private BlockPos raidTarget = null;
+    private String raidClan = "";
+    private int raidTicks = 0;
+
     public WildCatEntity(EntityType<? extends CatEntity> type, World world) {
         super(type, world);
     }
@@ -134,6 +148,23 @@ public class WildCatEntity extends CatEntity {
         return clanId;
     }
 
+    public boolean isAligned() {
+        return aligned;
+    }
+
+    public boolean isRaider() {
+        return raider;
+    }
+
+    /** Aligned guards and raiders belong to NPC clans, not to a player's camp. */
+    public boolean isNpc() {
+        return aligned || raider;
+    }
+
+    public BlockPos getHomeCenter() {
+        return homeCenter;
+    }
+
     // ------------------------------------------------------------------ setup
     @Override
     protected void initGoals() {
@@ -152,6 +183,44 @@ public class WildCatEntity extends CatEntity {
         this.targetSelector.add(1, new ActiveTargetGoal<>(this, HostileEntity.class, 10, true, false,
                 e -> isRecruited() && job == CatJob.GUARD && stage != Stage.KIT
                         && !(e instanceof CreeperEntity) && nearPost(e)));
+
+        // Clan politics.
+        this.goalSelector.add(5, new RaidMarchGoal(this));
+        this.targetSelector.add(0, new RevengeGoal(this) {
+            @Override
+            public boolean canStart() {
+                return isNpc() && super.canStart();
+            }
+        });
+        this.targetSelector.add(2, new ActiveTargetGoal<>(this, PlayerEntity.class, 10, true, false, this::hostileToPlayer));
+        this.targetSelector.add(2, new ActiveTargetGoal<>(this, LivingEntity.class, 10, true, false, this::raidVictim));
+        this.targetSelector.add(3, new ActiveTargetGoal<>(this, WildCatEntity.class, 10, true, false, this::clanEnemy));
+    }
+
+    /** Aligned guards attack members of other clans who come near their camp. Loners are left alone. */
+    private boolean hostileToPlayer(LivingEntity e) {
+        if (!aligned || homeCenter == null || !(e instanceof ServerPlayerEntity sp)) return false;
+        String theirs = CatAbilities.data(sp).clan();
+        if (theirs.isEmpty() || theirs.equals(clanId)) return false;
+        return e.squaredDistanceTo(homeCenter.getX() + 0.5, homeCenter.getY(), homeCenter.getZ() + 0.5) < 40.0 * 40.0;
+    }
+
+    /** Raiders go for the raided clan's players and recruited cats near the camp. */
+    private boolean raidVictim(LivingEntity e) {
+        if (!raider || raidTarget == null || e == this) return false;
+        if (e.squaredDistanceTo(raidTarget.getX() + 0.5, raidTarget.getY(), raidTarget.getZ() + 0.5) > 48.0 * 48.0) return false;
+        if (e instanceof ServerPlayerEntity sp) return CatAbilities.data(sp).clan().equals(raidClan);
+        if (e instanceof WildCatEntity w) return !w.isNpc() && w.isRecruited() && w.clanId.equals(raidClan) && w.stage != Stage.KIT;
+        return false;
+    }
+
+    /** A camp's cats defend it against raiders, and against hostile guards that have picked a fight. */
+    private boolean clanEnemy(LivingEntity e) {
+        if (isNpc() || !isRecruited() || stage == Stage.KIT || !(e instanceof WildCatEntity w) || w.clanId.equals(clanId)) {
+            return false;
+        }
+        boolean threat = w.raider || (w.aligned && w.getTarget() != null);
+        return threat && nearPost(e);
     }
 
     @Override
@@ -176,6 +245,22 @@ public class WildCatEntity extends CatEntity {
         nbt.putString("Stage", stage.name());
         nbt.putInt("RankTicks", rankTicks);
         nbt.putString("Follow", followId == null ? "" : followId.toString());
+        nbt.putBoolean("Aligned", aligned);
+        nbt.putBoolean("Raider", raider);
+        nbt.putBoolean("HasHome", homeCenter != null);
+        if (homeCenter != null) {
+            nbt.putInt("HomeX", homeCenter.getX());
+            nbt.putInt("HomeY", homeCenter.getY());
+            nbt.putInt("HomeZ", homeCenter.getZ());
+        }
+        nbt.putBoolean("HasRaid", raidTarget != null);
+        if (raidTarget != null) {
+            nbt.putInt("RaidX", raidTarget.getX());
+            nbt.putInt("RaidY", raidTarget.getY());
+            nbt.putInt("RaidZ", raidTarget.getZ());
+        }
+        nbt.putString("RaidClan", raidClan);
+        nbt.putInt("RaidTicks", raidTicks);
     }
 
     @Override
@@ -200,6 +285,14 @@ public class WildCatEntity extends CatEntity {
         } catch (IllegalArgumentException e) {
             followId = null;
         }
+        aligned = nbt.getBoolean("Aligned");
+        raider = nbt.getBoolean("Raider");
+        homeCenter = nbt.getBoolean("HasHome")
+                ? new BlockPos(nbt.getInt("HomeX"), nbt.getInt("HomeY"), nbt.getInt("HomeZ")) : null;
+        raidTarget = nbt.getBoolean("HasRaid")
+                ? new BlockPos(nbt.getInt("RaidX"), nbt.getInt("RaidY"), nbt.getInt("RaidZ")) : null;
+        raidClan = nbt.getString("RaidClan");
+        raidTicks = nbt.getInt("RaidTicks");
         refreshName();
     }
 
@@ -210,11 +303,11 @@ public class WildCatEntity extends CatEntity {
         if (clan == null) {
             name = Text.literal(catName + " (Loner)").formatted(Formatting.GRAY);
         } else {
-            String role = switch (stage) {
+            String role = raider ? "Raider" : (switch (stage) {
                 case KIT -> "Kit";
                 case APPRENTICE -> "Apprentice " + job.title;
                 case WARRIOR -> job.title;
-            };
+            });
             MutableText tag = Text.literal("(" + role + (isFollowing() ? ", following" : "") + ")")
                     .formatted(Formatting.WHITE);
             name = Text.literal(catName + " ")
@@ -232,7 +325,11 @@ public class WildCatEntity extends CatEntity {
 
     // ------------------------------------------------------------------ camp lookups
     private Optional<CampClaim> homeClaim() {
-        if (!(getWorld() instanceof ServerWorld sw) || !isRecruited()) return Optional.empty();
+        if (!(getWorld() instanceof ServerWorld sw) || !isRecruited() || isNpc()) return Optional.empty();
+        if (homeCenter != null) {
+            Optional<CampClaim> home = CampClaims.at(sw.getServer(), homeCenter);
+            if (home.isPresent()) return home;
+        }
         return CampClaims.nearest(sw.getServer(), clanId, getPos());
     }
 
@@ -253,8 +350,9 @@ public class WildCatEntity extends CatEntity {
 
     // ------------------------------------------------------------------ kits & training
     /** Turns this cat into a clan kit born at the given nursery. */
-    public void becomeKit(String clan, BlockPos nursery) {
+    public void becomeKit(String clan, BlockPos nursery, BlockPos home) {
         clanId = clan;
+        homeCenter = home;
         stage = Stage.KIT;
         rankTicks = 0;
         CatJob[] jobs = CatJob.values();
@@ -291,8 +389,14 @@ public class WildCatEntity extends CatEntity {
     public void tick() {
         super.tick();
         if (getWorld().isClient || !isRecruited()) return;
+        if (isNpc()) {
+            npcTick();
+            return;
+        }
 
         if (jobCooldown > 0) jobCooldown--;
+        // Cats recruited before camps had rosters get a bed on the roster the first time they tick.
+        if (homeCenter == null && age % 100 == 0) assignHome();
 
         if (stage == Stage.KIT && !isBaby()) {
             stage = Stage.APPRENTICE;
@@ -326,6 +430,90 @@ public class WildCatEntity extends CatEntity {
         }
 
         if (job == CatJob.HEALER && stage != Stage.KIT && age % 100 == 0) healNearbyClanmates();
+    }
+
+    // ------------------------------------------------------------------ clan politics
+    /** Makes this a guard of a pre-aligned wild camp. */
+    public void becomeAligned(String clan, BlockPos home) {
+        clanId = clan;
+        aligned = true;
+        raider = false;
+        homeCenter = home;
+        job = CatJob.GUARD;
+        stage = Stage.WARRIOR;
+        rankTicks = 0;
+        setPersistent();
+        setPositionTarget(home, 16);
+        refreshName();
+        refreshBonuses();
+        setHealth(getMaxHealth());
+    }
+
+    /** Makes this a raider sent by {@code attacker} against the camp at {@code target}. */
+    public void becomeRaider(String attacker, String victimClan, BlockPos target) {
+        clanId = attacker;
+        raider = true;
+        aligned = false;
+        raidClan = victimClan;
+        raidTarget = target;
+        raidTicks = 0;
+        job = CatJob.GUARD;
+        stage = Stage.WARRIOR;
+        setPersistent();
+        refreshName();
+        refreshBonuses();
+        setHealth(getMaxHealth());
+    }
+
+    /** An aligned guard whose clan just claimed its camp joins that camp (if it has room). */
+    public void adopt(MinecraftServer server, BlockPos center) {
+        if (!aligned) return;
+        if (!CampManager.rosterAdd(server, center, getUuid())) return;
+        aligned = false;
+        homeCenter = center;
+        followId = null;
+        setPositionTarget(center, 14);
+        refreshName();
+        refreshBonuses();
+    }
+
+    private void npcTick() {
+        if (age % 200 == 0) refreshBonuses();
+        if (aligned && homeCenter != null && !hasPositionTarget()) setPositionTarget(homeCenter, 16);
+        if (raider && ++raidTicks > 12000) discard(); // safety net: the raid manager normally ends raids first
+    }
+
+    private void assignHome() {
+        if (!(getWorld() instanceof ServerWorld sw)) return;
+        Optional<CampClaim> camp = CampManager.campWithRoom(sw.getServer(), clanId, getPos());
+        if (camp.isPresent()
+                && camp.get().center().getSquaredDistance(getX(), getY(), getZ()) < 160.0 * 160.0
+                && CampManager.rosterAdd(sw.getServer(), camp.get().center(), getUuid())) {
+            homeCenter = camp.get().center();
+        }
+    }
+
+    /** Frees this cat's bed on its camp's roster when it dies or is removed. */
+    private void releaseSlot() {
+        if (homeCenter != null && !isNpc() && getWorld() instanceof ServerWorld sw) {
+            CampManager.rosterRemove(sw.getServer(), homeCenter, getUuid());
+        }
+    }
+
+    @Override
+    public void remove(Entity.RemovalReason reason) {
+        if ((reason == Entity.RemovalReason.KILLED || reason == Entity.RemovalReason.DISCARDED) && !getWorld().isClient) {
+            releaseSlot();
+        }
+        super.remove(reason);
+    }
+
+    private String npcLine(CatData data) {
+        String other = CatClan.byId(clanId).map(c -> c.display).orElse("another clan");
+        if (raider) return "For " + other + "! Your camp is ours!";
+        if (data.clan().equals(clanId)) return "Welcome, clanmate. Claim this camp and I'll join your clan.";
+        if (data.clan().isEmpty()) return "This is " + other + " land. A loner may pass quietly.";
+        return "You wear the wrong scent. This is " + other + " land. Leave, or fight!";
     }
 
     private void healNearbyClanmates() {
@@ -401,6 +589,11 @@ public class WildCatEntity extends CatEntity {
         CatData data = CatAbilities.data(sp);
         ItemStack held = sp.getMainHandStack();
 
+        if (isNpc()) {
+            say(sp, npcLine(data));
+            return ActionResult.SUCCESS;
+        }
+
         if (!isRecruited()) {
             if (CatEvents.CAT_FOOD.contains(held.getItem())) {
                 String problem = recruitProblem(sp, data);
@@ -473,6 +666,9 @@ public class WildCatEntity extends CatEntity {
         if (CampClaims.nearest(sp.getServer(), clan.id, getPos()).isEmpty()) {
             return clan.display + " has no camp. Claim a wild camp first. Walk into one and a claim prompt appears.";
         }
+        if (CampManager.campWithRoom(sp.getServer(), clan.id, getPos()).isEmpty()) {
+            return "Every " + clan.display + " camp is full (" + CampManager.MAX_CATS + " cats). Claim another camp first.";
+        }
         return null;
     }
 
@@ -491,7 +687,7 @@ public class WildCatEntity extends CatEntity {
             return;
         }
         CatClan clan = data.clanOpt().orElseThrow();
-        Optional<CampClaim> camp = CampClaims.nearest(sp.getServer(), clan.id, getPos());
+        Optional<CampClaim> camp = CampManager.campWithRoom(sp.getServer(), clan.id, getPos());
 
         if (!sp.isCreative()) held.decrement(1);
         String cleaned = clean(requestedName);
@@ -502,6 +698,9 @@ public class WildCatEntity extends CatEntity {
         rankTicks = 0;
         jobCooldown = 0;
         followId = null;
+        if (camp.isPresent() && CampManager.rosterAdd(sp.getServer(), camp.get().center(), getUuid())) {
+            homeCenter = camp.get().center();
+        }
         camp.ifPresent(this::sendHome);
         refreshName();
         refreshBonuses();
@@ -691,6 +890,42 @@ public class WildCatEntity extends CatEntity {
         @Override
         public void stop() {
             cat.getNavigation().stop();
+        }
+    }
+
+    /** Raiders head for the camp they are attacking whenever they have nothing to fight. */
+    static class RaidMarchGoal extends Goal {
+        private final WildCatEntity cat;
+        private int timer;
+
+        RaidMarchGoal(WildCatEntity cat) {
+            this.cat = cat;
+            setControls(EnumSet.of(Goal.Control.MOVE));
+        }
+
+        @Override
+        public boolean canStart() {
+            if (!cat.raider || cat.raidTarget == null || cat.getTarget() != null) return false;
+            BlockPos t = cat.raidTarget;
+            return cat.squaredDistanceTo(t.getX() + 0.5, t.getY(), t.getZ() + 0.5) > 36.0;
+        }
+
+        @Override
+        public boolean shouldContinue() {
+            return canStart();
+        }
+
+        @Override
+        public void start() {
+            timer = 0;
+        }
+
+        @Override
+        public void tick() {
+            if (--timer > 0) return;
+            timer = 20;
+            BlockPos t = cat.raidTarget;
+            cat.getNavigation().startMovingTo(t.getX() + 0.5, t.getY(), t.getZ() + 0.5, 1.15);
         }
     }
 }

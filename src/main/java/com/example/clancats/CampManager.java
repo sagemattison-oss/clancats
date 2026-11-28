@@ -23,10 +23,14 @@ import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
+import net.minecraft.util.math.Vec3d;
 
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
 
 /** Camp upgrades: paying for them, their effects, kits, and the clan banners. */
 public final class CampManager {
@@ -34,6 +38,56 @@ public final class CampManager {
 
     public static void register() {
         ServerTickEvents.END_SERVER_TICK.register(CampManager::tick);
+    }
+
+    // ------------------------------------------------------------------ the roster (max 25 cats per camp)
+    public static final int MAX_CATS = 25;
+
+    public static boolean hasRoom(CampClaim c) {
+        return c.cats().size() < MAX_CATS;
+    }
+
+    /** Puts a cat on the camp's roster. False if the camp no longer exists or is full. */
+    public static boolean rosterAdd(MinecraftServer server, BlockPos center, UUID id) {
+        Optional<CampClaim> c = CampClaims.at(server, center);
+        if (c.isEmpty()) return false;
+        if (c.get().cats().contains(id)) return true;
+        if (!hasRoom(c.get())) return false;
+        CampClaims.replace(server, c.get(), c.get().withCat(id));
+        return true;
+    }
+
+    public static void rosterRemove(MinecraftServer server, BlockPos center, UUID id) {
+        Optional<CampClaim> c = CampClaims.at(server, center);
+        if (c.isPresent() && c.get().cats().contains(id)) {
+            CampClaims.replace(server, c.get(), c.get().withoutCat(id));
+        }
+    }
+
+    /** The clan's nearest camp that still has room for another cat. */
+    public static Optional<CampClaim> campWithRoom(MinecraftServer server, String clan, Vec3d from) {
+        return CampClaims.all(server).stream()
+                .filter(c -> c.clan().equals(clan) && hasRoom(c))
+                .min(Comparator.comparingDouble(c -> c.center().getSquaredDistance(from.x, from.y, from.z)));
+    }
+
+    // ------------------------------------------------------------------ pre-aligned camps
+    /** Living guards of a pre-aligned camp (nobody has claimed it, a clan's cats still hold it). */
+    public static List<WildCatEntity> holders(ServerWorld world, BlockPos center) {
+        return world.getEntitiesByClass(WildCatEntity.class, new Box(center).expand(48.0, 40.0, 48.0),
+                e -> e.isAlive() && e.isAligned() && center.equals(e.getHomeCenter()));
+    }
+
+    public static Optional<String> holderClan(ServerWorld world, BlockPos center) {
+        List<WildCatEntity> list = holders(world, center);
+        return list.isEmpty() ? Optional.empty() : Optional.of(list.get(0).getClanId());
+    }
+
+    /** When a clan claims the camp its own cats were holding, those cats join it (as far as there is room). */
+    public static void adoptHolders(ServerWorld world, CampClaim claim) {
+        for (WildCatEntity cat : holders(world, claim.center())) {
+            if (cat.getClanId().equals(claim.clan())) cat.adopt(world.getServer(), claim.center());
+        }
     }
 
     // ------------------------------------------------------------------ the stockpile
@@ -155,6 +209,7 @@ public final class CampManager {
         BlockPos np = CampSpots.nursery(c.center(), c.rot(), c.kind());
         if (!world.isChunkLoaded(np)) return;
         int cap = c.has(CampUpgrade.GATHERING_ROCK) ? 5 : 3;
+        if (!hasRoom(c)) return; // camps hold at most 25 cats
         List<WildCatEntity> kits = world.getEntitiesByClass(WildCatEntity.class, new Box(np).expand(32.0),
                 e -> e.isRecruited() && e.isKit() && e.getClanId().equals(c.clan()));
         if (kits.size() >= cap) return;
@@ -162,7 +217,8 @@ public final class CampManager {
         WildCatEntity kit = new WildCatEntity(ModEntities.WILD_CAT, world);
         kit.refreshPositionAndAngles(np.getX() + 0.5, np.getY(), np.getZ() + 0.5, world.getRandom().nextFloat() * 360.0f, 0.0f);
         kit.initialize(world, world.getLocalDifficulty(np), SpawnReason.BREEDING, null);
-        kit.becomeKit(c.clan(), np);
+        if (!rosterAdd(server, c.center(), kit.getUuid())) return;
+        kit.becomeKit(c.clan(), np, c.center());
         world.spawnEntity(kit);
 
         CatClan clan = CatClan.byId(c.clan()).orElse(null);

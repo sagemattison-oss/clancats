@@ -73,6 +73,8 @@ public final class CatCommands {
                                                     String id = StringArgumentType.getString(c, "id");
                                                     return exec(c, p -> CatActions.buyUpgrade(p, id), false);
                                                 }))))
+                        .then(literal("raid").requires(s -> s.hasPermissionLevel(2))
+                                .executes(c -> exec(c, RaidManager::startNow, true)))
                         .then(literal("setprey").requires(s -> s.hasPermissionLevel(2))
                                 .then(argument("targets", EntityArgumentType.players())
                                         .then(argument("amount", IntegerArgumentType.integer(0))

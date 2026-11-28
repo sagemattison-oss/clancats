@@ -57,6 +57,7 @@ public class HubScreen extends MenuScreen {
         // Row 3: claim / release
         y += 22;
         String claimTip = !inCamp ? "Stand inside a wild camp." : !owner.isEmpty() ? "Already claimed by " + owner + "."
+                : !str("heldBy").isEmpty() ? "Held by " + str("heldBy") + ". Defeat its cats first."
                 : clanless ? "Join a clan first." : !flag("mayCommand") ? "Needs Warrior rank or higher." : null;
         button(left, y, 150, "Claim this camp", flag("canClaim"), claimTip, b -> send("claim", "", "hub"));
         String relTip = !inCamp ? "Stand inside the camp you want to release." : owner.isEmpty() ? "This camp isn't claimed."
@@ -118,7 +119,7 @@ public class HubScreen extends MenuScreen {
 
         String camp = flag("hasCamp")
                 ? "Camp at " + num("campX") + " " + num("campY") + " " + num("campZ") + "  (" + num("campDist")
-                + " blocks, " + num("campUpgrades") + "/" + num("campMax") + " upgrades)"
+                + " blocks, " + num("campUpgrades") + "/" + num("campMax") + " upgrades, " + num("campCats") + "/" + num("campCatMax") + " cats)"
                 : (str("clan").isEmpty() ? "Loners have no camp." : "No camp claimed yet.");
         context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(camp), cx, 48, 0xAAAAAA);
 

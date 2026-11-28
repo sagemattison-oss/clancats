@@ -155,7 +155,7 @@ public final class CatActions {
         int dist = (int) Math.sqrt(p.squaredDistanceTo(pos.getX() + 0.5, p.getY(), pos.getZ() + 0.5));
         return Result.good("Nearest " + clan.display + " camp: " + pos.getX() + " " + pos.getY() + " " + pos.getZ()
                 + " (" + dist + " blocks away, " + camp.get().upgrades().size() + "/" + CampUpgrade.values().length
-                + " upgrades).", clan.color);
+                + " upgrades, " + camp.get().cats().size() + "/" + CampManager.MAX_CATS + " cats).", clan.color);
     }
 
     public static Result findCamp(ServerPlayerEntity p) {
@@ -183,10 +183,18 @@ public final class CatActions {
         Optional<CampClaim> existing = CampClaims.at(server, piece.center());
         if (existing.isPresent()) return Result.bad("This camp already belongs to " + clanName(existing.get().clan()) + ".");
 
-        CampClaim claim = new CampClaim(piece.center(), piece.rot(), clan.id, piece.markerY(), piece.kind(), List.of());
+        // A pre-aligned camp is held by its clan's guards until they are defeated.
+        Optional<String> holder = CampManager.holderClan(world, piece.center());
+        if (holder.isPresent() && !holder.get().equals(clan.id)) {
+            return Result.bad(clanName(holder.get()) + " cats still hold this camp. Defeat them first.");
+        }
+
+        CampClaim claim = new CampClaim(piece.center(), piece.rot(), clan.id, piece.markerY(), piece.kind(),
+                List.of(), List.of());
         CampClaims.add(server, claim);
         CampClaims.setMarker(world, piece.center(), piece.markerY(), clan.marker.getDefaultState());
         CampManager.refreshBanners(world, claim);
+        CampManager.adoptHolders(world, claim);
         server.getPlayerManager().broadcast(
                 Text.literal(clan.display + " has claimed a camp! Stock its fresh-kill barrel, then right-click it to upgrade the camp.")
                         .formatted(clan.color), false);
