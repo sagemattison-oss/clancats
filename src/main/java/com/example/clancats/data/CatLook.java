@@ -8,12 +8,13 @@ import java.util.Locale;
  * on the scale attribute, so other players' clients can read it without custom networking.
  */
 public record CatLook(int tint, int ears, int tail, int size) {
-    public static final CatLook DEFAULT = new CatLook(0xFFFFFF, 0, 0, 2);
-
     public static final String[] EAR_NAMES = {"Standard", "Tall", "Wide", "Tufted"};
     public static final String[] TAIL_NAMES = {"Standard", "Bobtail", "Fluffy", "Long"};
     public static final String[] SIZE_NAMES = {"Small", "Smallish", "Average", "Largish", "Large"};
     private static final double[] SIZE_FACTORS = {0.8, 0.9, 1.0, 1.1, 1.2};
+
+    // Declared after the arrays above: the constructor reads their lengths, so building DEFAULT earlier would fail.
+    public static final CatLook DEFAULT = new CatLook(0xFFFFFF, 0, 0, 2);
 
     /** Clamps every field into its valid range. */
     public CatLook {
