@@ -2,6 +2,7 @@ package com.example.clancats;
 
 import com.example.clancats.data.CatClan;
 import com.example.clancats.data.CatData;
+import com.example.clancats.data.CatLook;
 import com.example.clancats.data.CatRank;
 import net.minecraft.entity.attribute.EntityAttribute;
 import net.minecraft.entity.attribute.EntityAttributeInstance;
@@ -30,6 +31,10 @@ public final class CatAbilities {
     public static final Identifier FORM_ID = ClanCatsMod.id("cat_form");
     /** Fur choice rides along as a zero-value modifier named "clancats:fur/<variant>" (attributes sync to clients). */
     private static final String FUR_PREFIX = "fur/";
+    /** Color / ears / tail / size ride along the same way: a zero-value modifier named "clancats:look/<encoded>". */
+    private static final String LOOK_PREFIX = "look/";
+    /** Size is a real multiplier on the scale attribute, so the hitbox matches the look. */
+    private static final Identifier SIZE_ID = ClanCatsMod.id("cat_size");
 
     private CatAbilities() {}
 
@@ -50,6 +55,40 @@ public final class CatAbilities {
             }
         }
         return "";
+    }
+
+    /** This player's color / ears / tail / size choices. Works on both sides. */
+    public static CatLook lookOf(PlayerEntity player) {
+        EntityAttributeInstance scale = player.getAttributeInstance(EntityAttributes.GENERIC_SCALE);
+        if (scale == null) return CatLook.DEFAULT;
+        for (EntityAttributeModifier m : scale.getModifiers()) {
+            Identifier id = m.id();
+            if (id.getNamespace().equals(ClanCatsMod.MOD_ID) && id.getPath().startsWith(LOOK_PREFIX)) {
+                return CatLook.decode(id.getPath().substring(LOOK_PREFIX.length()));
+            }
+        }
+        return CatLook.DEFAULT;
+    }
+
+    private static void updateLook(ServerPlayerEntity p, CatData d) {
+        EntityAttributeInstance scale = p.getAttributeInstance(EntityAttributes.GENERIC_SCALE);
+        if (scale == null) return;
+        for (EntityAttributeModifier m : new ArrayList<>(scale.getModifiers())) {
+            Identifier id = m.id();
+            if (id.getNamespace().equals(ClanCatsMod.MOD_ID) && id.getPath().startsWith(LOOK_PREFIX)) {
+                scale.removeModifier(id);
+            }
+        }
+        scale.removeModifier(SIZE_ID);
+        if (!d.cat()) return;
+        CatLook look = d.lookData();
+        if (look.isDefault()) return;
+        scale.addPersistentModifier(new EntityAttributeModifier(
+                ClanCatsMod.id(LOOK_PREFIX + look.encode()), 0.0, Operation.ADD_VALUE));
+        if (look.size() != CatLook.DEFAULT.size()) {
+            scale.addPersistentModifier(new EntityAttributeModifier(
+                    SIZE_ID, look.sizeFactor() - 1.0, Operation.ADD_MULTIPLIED_TOTAL));
+        }
     }
 
     private static void updateFur(ServerPlayerEntity p, CatData d) {
@@ -86,6 +125,7 @@ public final class CatAbilities {
         set(p, EntityAttributes.GENERIC_MAX_HEALTH, rank.healthBonus, Operation.ADD_VALUE, cat);
 
         updateFur(p, d);
+        updateLook(p, d);
 
         if (p.getHealth() > p.getMaxHealth()) p.setHealth(p.getMaxHealth());
         updateTeam(p, d);

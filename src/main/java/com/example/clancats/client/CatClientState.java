@@ -2,6 +2,7 @@ package com.example.clancats.client;
 
 import com.example.clancats.CatAbilities;
 import com.example.clancats.PouncePayload;
+import com.example.clancats.data.CatLook;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.block.BlockState;
 import net.minecraft.client.MinecraftClient;
@@ -10,6 +11,8 @@ import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.entity.EntityPose;
 import net.minecraft.entity.EntityType;
+import net.minecraft.entity.attribute.EntityAttributeInstance;
+import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.passive.CatEntity;
 import net.minecraft.entity.passive.CatVariant;
 import net.minecraft.registry.Registries;
@@ -20,6 +23,7 @@ import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
 
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -33,7 +37,28 @@ public final class CatClientState {
     /** Fur name last applied to each dummy cat ("" = default). */
     private static final Map<UUID, String> FUR = new HashMap<>();
 
+    /** Color / ears / tail / size of each dummy cat (read by {@link CatLookRenderer}). */
+    private static final Map<CatEntity, CatLook> LOOKS = new IdentityHashMap<>();
+    /** While the cat creator is open, the local player's cat shows this instead of the saved look. */
+    public static CatLook PREVIEW = null;
+
     private CatClientState() {}
+
+    /** The look to draw this dummy cat with, or null for any other cat (vanilla, wild). */
+    public static CatLook lookFor(CatEntity cat) {
+        return LOOKS.get(cat);
+    }
+
+    private static void applyLook(AbstractClientPlayerEntity p, CatEntity cat) {
+        boolean local = p == MinecraftClient.getInstance().player;
+        CatLook look = (local && PREVIEW != null) ? PREVIEW : CatAbilities.lookOf(p);
+        LOOKS.put(cat, look);
+        // Size: the dummy cat's own scale attribute is what the renderer scales by.
+        EntityAttributeInstance scale = cat.getAttributeInstance(EntityAttributes.GENERIC_SCALE);
+        if (scale != null && scale.getBaseValue() != look.sizeFactor()) {
+            scale.setBaseValue(look.sizeFactor());
+        }
+    }
 
     public static boolean isCat(AbstractClientPlayerEntity p) {
         return CatAbilities.isCat(p);
@@ -43,11 +68,13 @@ public final class CatClientState {
         if (!CatAbilities.isCat(p)) return null;
         CatEntity cat = CATS.get(p.getUuid());
         if (cat == null || cat.getWorld() != p.getWorld()) {
+            if (cat != null) LOOKS.remove(cat);
             cat = new CatEntity(EntityType.CAT, p.getWorld());
             CATS.put(p.getUuid(), cat);
             FUR.remove(p.getUuid());
         }
         applyFur(p, cat);
+        applyLook(p, cat);
         return cat;
     }
 
@@ -73,6 +100,7 @@ public final class CatClientState {
     public static void clear() {
         CATS.clear();
         FUR.clear();
+        LOOKS.clear();
     }
 
     public static void tick(MinecraftClient mc) {
@@ -84,7 +112,8 @@ public final class CatClientState {
         for (AbstractClientPlayerEntity p : world.getPlayers()) {
             CatEntity cat = catFor(p);
             if (cat == null) {
-                CATS.remove(p.getUuid());
+                CatEntity old = CATS.remove(p.getUuid());
+                if (old != null) LOOKS.remove(old);
                 FUR.remove(p.getUuid());
                 continue;
             }

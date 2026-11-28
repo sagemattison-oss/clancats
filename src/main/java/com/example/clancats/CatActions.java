@@ -3,6 +3,7 @@ package com.example.clancats;
 import com.example.clancats.data.CampClaim;
 import com.example.clancats.data.CatClan;
 import com.example.clancats.data.CatData;
+import com.example.clancats.data.CatLook;
 import com.example.clancats.data.CatRank;
 import com.example.clancats.world.CampSite;
 import com.example.clancats.world.ModStructures;
@@ -22,6 +23,7 @@ import net.minecraft.world.World;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 /**
@@ -99,6 +101,28 @@ public final class CatActions {
         }
         p.getServerWorld().playSound(null, p.getBlockPos(), ev, SoundCategory.PLAYERS, 1.0f, 1.0f);
         return Result.good(msg, Formatting.GRAY);
+    }
+
+    // ---- appearance (cat creator) ----
+    public static Result setLook(ServerPlayerEntity p, String encoded) {
+        CatData d = CatAbilities.data(p);
+        if (!d.cat()) return Result.bad("Become a cat first.");
+        CatLook look = CatLook.decode(encoded);
+        p.setAttached(ClanCatsMod.CAT_DATA, d.withLook(look.isDefault() ? "" : look.encode()));
+        CatAbilities.apply(p);
+        return Result.good("Your look changed.", Formatting.GOLD);
+    }
+
+    public static Result setFur(ServerPlayerEntity p, String variant) {
+        CatData d = CatAbilities.data(p);
+        if (!d.cat()) return Result.bad("Become a cat first.");
+        String v = variant.toLowerCase(Locale.ROOT);
+        boolean reset = v.isEmpty() || v.equals("default");
+        if (!reset && !CatVariants.names().contains(v)) return Result.bad("Unknown fur: " + v);
+        p.setAttached(ClanCatsMod.CAT_DATA, d.withFur(reset ? "" : v));
+        CatAbilities.apply(p);
+        return Result.good(reset ? "Your coat returns to its natural pattern."
+                : "Your coat is now " + CatVariants.pretty(v) + ".", Formatting.GOLD);
     }
 
     // ---- clans ----

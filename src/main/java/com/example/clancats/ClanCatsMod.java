@@ -38,6 +38,7 @@ public class ClanCatsMod implements ModInitializer {
         CatPounce.register();
         RecruitNetworking.register();
         MenuNetworking.register();
+        JoinPrompts.register();
         CampManager.register();
         CatEvents.register();
         CatCommands.register();

@@ -75,7 +75,7 @@ public class HubScreen extends MenuScreen {
         String upTip = clanless ? "Join a clan first." : !flag("hasCamp") ? "Your clan has no camp yet."
                 : !flag("nearCamp") ? "Go to your camp first (within 48 blocks)." : "Or right-click the camp's fresh-kill barrel.";
         button(left, y, 150, "Camp upgrades", flag("nearCamp"), upTip, b -> send("open", "upgrades", ""));
-        button(right, y, 150, "Fur menu", true, "Change your coat.", b -> this.client.setScreen(new FurScreen()));
+        button(right, y, 150, "Cat creator", true, "Coat pattern, color, ears, tail and size.", b -> this.client.setScreen(new CreatorScreen()));
         // Row 5: sounds
         y += 22;
         button(left, y, 100, "Meow", true, null, b -> send("sound", "meow", "hub"));

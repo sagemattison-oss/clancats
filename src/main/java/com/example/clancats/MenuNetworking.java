@@ -73,6 +73,17 @@ public final class MenuNetworking {
                 sendMenu(p, arg, null, false, false);
                 return;
             }
+            // Cat creator: applied silently; only a refusal is reported.
+            case "look" -> {
+                CatActions.Result lr = CatActions.setLook(p, arg);
+                if (!lr.ok()) CatActions.send(p, lr);
+                return;
+            }
+            case "fur" -> {
+                CatActions.Result fr = CatActions.setFur(p, arg);
+                if (!fr.ok()) CatActions.send(p, fr);
+                return;
+            }
             case "become" -> r = CatActions.become(p, true);
             case "revert" -> r = CatActions.become(p, false);
             case "join" -> r = CatActions.joinClan(p, arg);
