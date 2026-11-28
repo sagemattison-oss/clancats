@@ -17,7 +17,7 @@ final class TintedConsumer implements VertexConsumer {
     }
 
     @Override
-    public VertexConsumer vertex(double x, double y, double z) {
+    public VertexConsumer vertex(float x, float y, float z) {
         delegate.vertex(x, y, z);
         return this;
     }
